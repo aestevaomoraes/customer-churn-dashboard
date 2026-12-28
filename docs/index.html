@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard de Churn de Clientes</title>
+<meta name="description" content="Taxa de churn e receita perdida por contrato, permanência, internet e método de pagamento.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23257de0' d='M1 3h14v3H1zM1 7h9v3H1zM1 11h5v3H1z'/%3E%3C/svg%3E">
+<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js" integrity="sha384-b0GXujLkk9eYYSmcSfoyZbfyElGAQnDyY0skCHSG6w3JgTMFnz11ggrTAr7seu9f" crossorigin="anonymous"></script>
+<script>
+  // Aplica o tema antes de desenhar a página: a escolha salva ou, sem ela, a do sistema.
+  const systemDark = matchMedia("(prefers-color-scheme: dark)");
+  function savedTheme() {
+    try { return localStorage.getItem("theme"); } catch { return null; }
+  }
+  const preferredTheme = () => savedTheme() || (systemDark.matches ? "dark" : "light");
+  document.documentElement.dataset.theme = preferredTheme();
+</script>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9;
+    --surface: #ffffff;
+    --ink: #191919;
+    --ink-2: #666666;
+    --rule: #e7e7e7;
+    --control: #8a8a8a;
+    --bar: #257de0;
+    --bar-muted: #b6d5f8;
+    --focus: #1757ac;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --rule: #303030;
+    --control: #767676;
+    --bar: #338ced;
+    --bar-muted: #1d416b;
+    --focus: #84b9f3;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 32px 24px 40px; }
+  h1 { margin: 0; font-size: 1.75rem; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+  h2 { margin: 0; font-size: 1.0625rem; line-height: 1.3; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  header p { margin: 6px 0 0; color: var(--ink-2); max-width: 65ch; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  .panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; }
+
+  .filters { margin-top: 24px; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
+  .filters label { display: block; font-size: 0.8125rem; color: var(--ink-2); }
+  .filters select {
+    display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 0 8px;
+    font: inherit; font-size: 0.9375rem; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--control); border-radius: 8px; text-overflow: ellipsis;
+  }
+  .filters select.active { border: 2px solid var(--bar); font-weight: 600; }
+  .slice { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; margin: 8px 0; }
+  .slice p { margin: 0; font-size: 0.875rem; color: var(--ink-2); }
+  .slice button, #theme {
+    flex: none; min-height: 44px; padding: 0 14px; font: inherit; font-size: 0.9375rem; font-weight: 600;
+    color: var(--ink); background: transparent; border: 1px solid var(--control); border-radius: 8px; cursor: pointer;
+  }
+  .slice button:hover, #theme:hover { background: var(--rule); }
+  .slice button[hidden] { display: none; }
+
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
+  .kpis > div { padding: 20px 24px; border-left: 1px solid var(--rule); }
+  .kpis > div:first-child { border-left: 0; }
+  .kpis dt { font-size: 0.875rem; color: var(--ink-2); }
+  .kpis dd { margin: 0; }
+  .kpis .value { margin-top: 4px; font-size: 2rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.02em; white-space: nowrap; }
+  .kpis .sub { margin-top: 4px; font-size: 0.875rem; color: var(--ink-2); }
+
+  .charts-head { margin: 32px 0 12px; }
+  .charts-head h2 { font-size: 1.25rem; }
+  .charts-head p { margin: 4px 0 0; font-size: 0.875rem; color: var(--ink-2); max-width: 75ch; }
+  .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .card { min-width: 0; margin: 0; padding: 20px 24px 12px; }
+  .card .lead { margin: 2px 0 0; font-size: 0.875rem; color: var(--ink-2); }
+  .plot { position: relative; height: 270px; margin-top: 12px; }
+  .card summary { display: flex; align-items: center; min-height: 44px; font-size: 0.875rem; color: var(--ink-2); cursor: pointer; }
+  .card summary::before { content: "▸"; width: 1.25em; }
+  .card details[open] summary::before { content: "▾"; }
+  .scroll { overflow-x: auto; padding-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 0 8px 12px; text-align: right; border-top: 1px solid var(--rule); white-space: nowrap; }
+  th:first-child { padding-left: 0; text-align: left; white-space: normal; }
+  thead th { border-top: 0; font-weight: 500; color: var(--ink-2); }
+  tbody th { font-weight: 500; }
+
+  footer { margin-top: 24px; font-size: 0.8125rem; color: var(--ink-2); }
+  footer p { margin: 0 0 6px; max-width: 90ch; }
+  #error { margin-top: 24px; padding: 16px 20px; }
+  #error p { margin: 0; }
+  code { font-size: 0.9em; }
+
+  @media (max-width: 1000px) {
+    .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpis > div:nth-child(odd) { border-left: 0; }
+    .kpis > div:nth-child(n + 3) { border-top: 1px solid var(--rule); }
+  }
+  @media (max-width: 760px) {
+    .wrap { padding: 24px 16px 32px; }
+    h1 { font-size: 1.5rem; }
+    .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .filters select { font-size: 1rem; }
+    .charts { grid-template-columns: minmax(0, 1fr); }
+    .card { padding: 16px 16px 8px; }
+    .kpis > div { padding: 16px; }
+    .kpis .value { font-size: 1.5rem; }
+  }
+  @media (max-width: 400px) {
+    .kpis > div { padding: 14px 12px; }
+    .kpis .value { font-size: 1.125rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Churn de clientes</h1>
+      <p>Quem cancela, em que perfil e quanto da receita mensal está associada aos cancelamentos.</p>
+    </div>
+    <button type="button" id="theme"></button>
+  </header>
+
+  <div id="error" class="panel" role="alert" hidden><p></p></div>
+
+  <main id="app" hidden>
+    <form id="filters" class="filters" aria-label="Filtros" autocomplete="off"></form>
+    <div class="slice">
+      <p id="slice" role="status"></p>
+      <button type="button" id="clear" hidden>Limpar filtros</button>
+    </div>
+
+    <dl class="kpis panel">
+      <div><dt>Clientes</dt><dd class="value" id="k-n"></dd><dd class="sub" id="s-n"></dd></div>
+      <div><dt>Taxa de churn</dt><dd class="value" id="k-rate"></dd><dd class="sub" id="s-rate"></dd></div>
+      <div><dt>Receita mensal total</dt><dd class="value" id="k-mrr"></dd><dd class="sub" id="s-mrr"></dd></div>
+      <div><dt>Receita perdida (churn)</dt><dd class="value" id="k-risk"></dd><dd class="sub" id="s-risk"></dd></div>
+    </dl>
+
+    <div class="charts-head">
+      <h2>Taxa de churn por perfil</h2>
+      <p>Percentual de clientes que cancelaram em cada categoria. A linha tracejada é a média de toda a base. Clique em uma barra para filtrar.</p>
+    </div>
+    <div class="charts" id="charts"></div>
+  </main>
+
+  <footer>
+    <p><strong>Moeda:</strong> os valores estão em dólar (US$) por suposição; o dataset original não especifica a moeda.</p>
+    <p><strong>Receita:</strong> a receita mensal total soma a cobrança mensal de todos os clientes. A receita perdida é a parte de quem cancelou.</p>
+    <p><strong>Fonte:</strong> Kaggle Playground Series S6E3, arquivo de treino.</p>
+  </footer>
+</div>
+
+<script>
+"use strict";
+
+const FILTERS = [
+  ["TenureBand", "Permanência"],
+  ["Contract", "Contrato"],
+  ["InternetService", "Internet"],
+  ["PaymentMethod", "Pagamento"],
+  ["SeniorCitizen", "Idoso"],
+  ["Partner", "Parceiro"],
+  ["Dependents", "Dependentes"],
+];
+// sort: categorias sem ordem natural são ordenadas pela taxa geral, uma única vez.
+const CHARTS = [
+  { dim: "Contract", title: "Tipo de contrato" },
+  { dim: "TenureBand", title: "Permanência" },
+  { dim: "InternetService", title: "Tipo de internet", sort: true },
+  { dim: "PaymentMethod", title: "Método de pagamento", sort: true },
+];
+const LABELS = {
+  TenureBand: { "0-6": "0 a 6 meses", "7-12": "7 a 12 meses", "13-24": "13 a 24 meses", "25-48": "25 a 48 meses", "49-72": "49 a 72 meses" },
+  Contract: { "Month-to-month": "Mensal", "One year": "Um ano", "Two year": "Dois anos" },
+  InternetService: { "DSL": "DSL", "Fiber optic": "Fibra óptica", "No": "Sem internet" },
+  PaymentMethod: {
+    "Electronic check": "Cheque eletrônico",
+    "Mailed check": "Cheque pelo correio",
+    "Bank transfer (automatic)": "Transferência automática",
+    "Credit card (automatic)": "Cartão automático",
+  },
+};
+const YES_NO = { Yes: "Sim", No: "Não" };
+const label = (dim, value) => (LABELS[dim] || YES_NO)[value] ?? value;
+
+const nf = (digits) => new Intl.NumberFormat("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+const NF = [nf(0), nf(1), nf(2)];
+const int = (v) => NF[0].format(v);
+const pct = (v, digits = 2) => (v === null ? "–" : NF[digits].format(v * 100) + "%");
+const usd = (v, digits = 0) => "US$\u00a0" + NF[digits].format(v);
+const usdShort = (v) => (v >= 1e6 ? "US$\u00a0" + NF[2].format(v / 1e6) + "\u00a0mi" : usd(v));
+const ratio = (a, b) => (b ? a / b : null);
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+let data, dims, overallRate;
+const state = {};   // dim -> índice do valor escolhido (ausente = todos)
+const views = [];   // um por gráfico
+
+function fail(message) {
+  $("error").hidden = false;
+  $("error").firstElementChild.textContent = message;
+}
+
+// Soma as linhas do cubo que passam nos filtros, agrupando por groupDim.
+// skipDim ignora o filtro da própria dimensão, para o gráfico manter a comparação.
+function aggregate(groupDim = null, skipDim = null) {
+  const active = Object.entries(state).filter(([d]) => d !== skipDim).map(([d, v]) => [dims.indexOf(d), v]);
+  const g = groupDim === null ? -1 : dims.indexOf(groupDim);
+  const size = g < 0 ? 1 : data.cube.values[groupDim].length;
+  const out = Array.from({ length: size }, () => ({ n: 0, churn: 0, mrr: 0, risk: 0 }));
+  const m = dims.length;
+  for (const row of data.cube.rows) {
+    if (!active.every(([i, v]) => row[i] === v)) continue;
+    const cell = out[g < 0 ? 0 : row[g]];
+    cell.n += row[m];
+    cell.churn += row[m + 1];
+    cell.mrr += row[m + 2];
+    cell.risk += row[m + 3];
+  }
+  return g < 0 ? out[0] : out;
+}
+
+function setFilter(dim, value) {
+  if (value === null) delete state[dim];
+  else state[dim] = value;
+  render();
+}
+
+function buildFilters() {
+  for (const [dim, name] of FILTERS) {
+    const select = el("select", { id: "f-" + dim, name: dim }, el("option", { value: "", textContent: "Todos" }));
+    data.cube.values[dim].forEach((v, i) => select.append(el("option", { value: String(i), textContent: label(dim, v) })));
+    select.addEventListener("change", () => setFilter(dim, select.value === "" ? null : Number(select.value)));
+    $("filters").append(el("label", {}, name, select));
+  }
+  $("filters").addEventListener("submit", (e) => e.preventDefault());
+  $("clear").addEventListener("click", () => {
+    for (const d of Object.keys(state)) delete state[d];
+    render();
+    $("f-" + FILTERS[0][0]).focus();
+  });
+}
+
+// Linha da média geral e valor na ponta de cada barra.
+const annotations = {
+  id: "annotations",
+  afterDatasetsDraw(chart) {
+    const { ctx, chartArea, scales } = chart;
+    const font = getComputedStyle(document.body).fontFamily;
+    const x = scales.x.getPixelForValue(overallRate);
+    ctx.save();
+    ctx.strokeStyle = css("--ink-2");
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x, chartArea.top - 2);
+    ctx.lineTo(x, chartArea.bottom);
+    ctx.stroke();
+    ctx.font = "12px " + font;
+    ctx.fillStyle = css("--ink-2");
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("Média geral " + pct(overallRate, 1), x, chartArea.top - 5);
+
+    ctx.font = "600 14px " + font;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    chart.getDatasetMeta(0).data.forEach((bar, i) => {
+      const cell = chart.$cells[i];
+      const text = cell.n ? pct(ratio(cell.churn, cell.n), 1) : "sem clientes";
+      const left = (cell.n ? bar.x : chartArea.left) + 6;
+      // Fundo da cor do cartão, para a linha da média não atravessar o número.
+      ctx.fillStyle = css("--surface");
+      ctx.fillRect(left - 2, bar.y - 10, ctx.measureText(text).width + 4, 20);
+      ctx.fillStyle = css("--ink");
+      ctx.fillText(text, left, bar.y);
+    });
+    ctx.restore();
+  },
+};
+
+// Rótulos longos ocupam duas linhas, para caber em telas estreitas.
+function wrapLabel(text) {
+  const cut = text.lastIndexOf(" ");
+  return text.length > 14 && cut > 0 ? [text.slice(0, cut), text.slice(cut + 1)] : text;
+}
+
+function createChart(view) {
+  return new Chart(view.canvas, {
+    type: "bar",
+    plugins: [annotations],
+    data: {
+      labels: view.order.map((i) => wrapLabel(label(view.dim, data.cube.values[view.dim][i]))),
+      datasets: [{ data: [], maxBarThickness: 24, borderRadius: 4 }],
+    },
+    options: {
+      indexAxis: "y",
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      layout: { padding: { top: 22, right: 54 } },
+      interaction: { mode: "index", axis: "y", intersect: false },
+      onHover: (e, items) => { e.native.target.style.cursor = items.length ? "pointer" : "default"; },
+      onClick: (e, items) => {
+        if (!items.length) return;
+        const value = view.order[items[0].index];
+        setFilter(view.dim, state[view.dim] === value ? null : value);
+      },
+      scales: {
+        x: { min: 0, display: false },
+        y: { grid: { display: false }, border: {}, ticks: { font: { size: 13 }, autoSkip: false } },
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          displayColors: false,
+          padding: 12,
+          bodyFont: { size: 13 },
+          titleFont: { size: 13 },
+          callbacks: {
+            label: (item) => {
+              const c = item.chart.$cells[item.dataIndex];
+              return [
+                pct(ratio(c.churn, c.n)) + " de churn",
+                int(c.n) + " clientes",
+                int(c.churn) + " cancelamentos",
+                usd(c.risk) + " perdidos por mês",
+              ];
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+function buildCharts() {
+  for (const { dim, title, sort } of CHARTS) {
+    const base = aggregate(dim);
+    const order = base.map((_, i) => i);
+    if (sort) order.sort((a, b) => ratio(base[b].churn, base[b].n) - ratio(base[a].churn, base[a].n));
+
+    const canvas = el("canvas");
+    canvas.setAttribute("role", "img");
+    const lead = el("p", { className: "lead" });
+    const plot = el("div", { className: "plot" }, canvas);
+    const tbody = el("tbody");
+    const head = el("tr", {}, ...["Categoria", "Churn", "Clientes", "Cancelamentos", "Receita perdida"]
+      .map((t) => el("th", { scope: "col", textContent: t })));
+    const scroll = el("div", { className: "scroll", tabIndex: 0 }, el("table", {}, el("thead", {}, head), tbody));
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", "Tabela: " + title);
+    $("charts").append(el("section", { className: "card panel" },
+      el("h2", { textContent: title }), lead, plot,
+      el("details", {}, el("summary", { textContent: "Ver tabela" }), scroll)));
+
+    const view = { dim, title, order, canvas, lead, tbody, chart: null };
+    if (window.Chart) view.chart = createChart(view);
+    else plot.hidden = true;
+    views.push(view);
+  }
+  if (!window.Chart) fail("Não foi possível carregar a biblioteca de gráficos. Os indicadores e as tabelas continuam disponíveis.");
+}
+
+function renderKpis() {
+  const c = aggregate();
+  const rate = ratio(c.churn, c.n);
+  const filtered = Object.keys(state).length > 0;
+  $("k-n").textContent = int(c.n);
+  $("s-n").textContent = pct(c.n / data.total[0], filtered ? 1 : 0) + " da base";
+  $("k-rate").textContent = pct(rate);
+  const diff = rate === null ? 0 : (rate - overallRate) * 100;
+  $("s-rate").textContent = int(c.churn) + " cancelamentos" + (filtered && rate !== null
+    ? ` (${diff < 0 ? "−" : "+"}${NF[1].format(Math.abs(diff))} p.p. vs. média geral)` : "");
+  $("k-mrr").textContent = usdShort(c.mrr);
+  $("s-mrr").textContent = c.n ? usd(c.mrr / c.n, 2) + " por cliente" : "–";
+  $("k-risk").textContent = usdShort(c.risk);
+  $("s-risk").textContent = c.n ? pct(ratio(c.risk, c.mrr), 1) + " da receita mensal" : "–";
+
+  const parts = FILTERS.filter(([d]) => d in state).map(([d, name]) => `${name}: ${label(d, data.cube.values[d][state[d]])}`);
+  let text = filtered ? parts.join(" · ") : "Mostrando toda a base";
+  if (!c.n) text += ". Nenhum cliente com essa combinação.";
+  else if (c.n < 100) text += `. Só ${int(c.n)} cliente(s): interprete a taxa com cautela.`;
+  $("slice").textContent = text;
+  $("clear").hidden = !filtered;
+}
+
+function renderCharts() {
+  const all = views.map((v) => {
+    const cells = aggregate(v.dim, v.dim);
+    return v.order.map((i) => cells[i]);
+  });
+  // Mesma escala nos quatro gráficos, para as barras serem comparáveis entre si.
+  const top = Math.max(0.6, ...all.flat().map((c) => ratio(c.churn, c.n) ?? 0));
+
+  views.forEach((view, k) => {
+    const cells = all[k];
+    const names = view.order.map((i) => label(view.dim, data.cube.values[view.dim][i]));
+    const rates = cells.map((c) => ratio(c.churn, c.n));
+    const best = rates.reduce((b, r, i) => (r !== null && (b < 0 || r > rates[b]) ? i : b), -1);
+    view.lead.textContent = best < 0 ? "Nenhum cliente neste recorte"
+      : rates[best] === 0 ? "Nenhum cancelamento neste recorte" : `Maior taxa: ${names[best]}`;
+    view.canvas.setAttribute("aria-label", `Taxa de churn por ${view.title.toLowerCase()}. ` +
+      names.map((n, i) => `${n}: ${pct(rates[i], 1)}`).join("; "));
+
+    view.tbody.replaceChildren(...cells.map((c, i) => el("tr", {},
+      el("th", { scope: "row", textContent: names[i] }),
+      ...[pct(rates[i]), int(c.n), int(c.churn), usd(c.risk)].map((t) => el("td", { textContent: t })))));
+
+    if (!view.chart) return;
+    const { chart } = view;
+    const selected = state[view.dim];
+    chart.$cells = cells;
+    chart.data.datasets[0].data = rates;
+    chart.data.datasets[0].backgroundColor = view.order.map((i) =>
+      css(selected === undefined || selected === i ? "--bar" : "--bar-muted"));
+    chart.options.scales.x.max = top;
+    chart.options.scales.y.ticks.color = css("--ink");
+    chart.options.scales.y.border.color = css("--control");
+    Object.assign(chart.options.plugins.tooltip, {
+      backgroundColor: css("--ink"), titleColor: css("--surface"), bodyColor: css("--surface"),
+    });
+    chart.update();
+  });
+}
+
+function render() {
+  for (const [dim] of FILTERS) {
+    const select = $("f-" + dim);
+    select.value = dim in state ? String(state[dim]) : "";
+    select.classList.toggle("active", dim in state);
+  }
+  renderKpis();
+  renderCharts();
+}
+
+// O botão mostra o tema para o qual vai mudar.
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $("theme").textContent = theme === "dark" ? "Modo claro" : "Modo escuro";
+  if (views.length) renderCharts();   // o canvas não herda as cores do CSS
+}
+
+function setupTheme() {
+  $("theme").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    try { localStorage.setItem("theme", next); } catch { /* sem armazenamento: vale só até recarregar */ }
+    setTheme(next);
+  });
+  systemDark.addEventListener("change", () => setTheme(preferredTheme()));
+  setTheme(preferredTheme());
+}
+
+async function start() {
+  setupTheme();
+  try {
+    const response = await fetch("./data/churn.json");
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    data = await response.json();
+  } catch (error) {
+    fail(location.protocol === "file:"
+      ? "O navegador bloqueia a leitura dos dados quando a página é aberta direto do disco. Na raiz do projeto, rode python -m http.server 8000 --directory docs e acesse http://localhost:8000."
+      : "Não foi possível carregar os dados do dashboard. Recarregue a página para tentar de novo.");
+    return;
+  }
+  dims = data.cube.dims;
+  overallRate = data.total[1] / data.total[0];
+  $("app").hidden = false;
+  if (window.Chart) Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+  buildFilters();
+  buildCharts();
+  render();
+}
+// Espera o Chart.js (defer) antes de iniciar.
+document.addEventListener("DOMContentLoaded", start);
+</script>
+</body>
+</html>
