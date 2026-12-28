@@ -29,6 +29,8 @@
     --bar: #257de0;
     --bar-muted: #b6d5f8;
     --focus: #1757ac;
+    --bad: #dc3c3d;
+    --good: #0aac23;
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
@@ -83,6 +85,23 @@
   .kpis .value { margin-top: 4px; font-size: 2rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.02em; white-space: nowrap; }
   .kpis .sub { margin-top: 4px; font-size: 0.875rem; color: var(--ink-2); }
 
+  .reading { margin-top: 12px; padding: 16px 24px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 32px; }
+  .reading h2 { grid-column: 1 / -1; font-size: 0.875rem; font-weight: 400; color: var(--ink-2); }
+  .reading p { margin: 0; font-size: 0.9375rem; }
+  .reading #r-head { font-size: 1.0625rem; font-weight: 600; line-height: 1.35; }
+  .reading #r-icon { margin-right: 6px; color: var(--ink-2); }
+  .reading #r-icon:empty { display: none; }
+  .reading #r-icon.up { color: var(--bad); }
+  .reading #r-icon.down { color: var(--good); }
+
+  .findings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .finding { padding: 20px 24px; }
+  .finding h3 { margin: 0; font-size: 1.0625rem; line-height: 1.3; }
+  .finding .value { margin: 8px 0 0; font-size: 2rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.02em; }
+  .finding p { margin: 4px 0 0; font-size: 0.9375rem; }
+  .finding .action { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
+  .note { margin: 12px 0 0; font-size: 0.8125rem; color: var(--ink-2); max-width: 90ch; }
+
   .charts-head { margin: 32px 0 12px; }
   .charts-head h2 { font-size: 1.25rem; }
   .charts-head p { margin: 4px 0 0; font-size: 0.875rem; color: var(--ink-2); max-width: 75ch; }
@@ -117,7 +136,8 @@
     h1 { font-size: 1.5rem; }
     .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .filters select { font-size: 1rem; }
-    .charts { grid-template-columns: minmax(0, 1fr); }
+    .charts, .reading, .findings { grid-template-columns: minmax(0, 1fr); }
+    .reading, .finding { padding: 16px; }
     .card { padding: 16px 16px 8px; }
     .kpis > div { padding: 16px; }
     .kpis .value { font-size: 1.5rem; }
@@ -154,11 +174,25 @@
       <div><dt>Receita perdida (churn)</dt><dd class="value" id="k-risk"></dd><dd class="sub" id="s-risk"></dd></div>
     </dl>
 
+    <section class="reading panel" aria-labelledby="r-title">
+      <h2 id="r-title">Leitura do recorte</h2>
+      <p id="r-head"><span id="r-icon" aria-hidden="true"></span><span id="r-status"></span></p>
+      <p id="r-rate"></p>
+      <p id="r-share"></p>
+    </section>
+
     <div class="charts-head">
       <h2>Taxa de churn por perfil</h2>
       <p>Percentual de clientes que cancelaram em cada categoria. A linha tracejada é a média de toda a base. Clique em uma barra para filtrar.</p>
     </div>
     <div class="charts" id="charts"></div>
+
+    <div class="charts-head">
+      <h2>Principais achados e recomendações</h2>
+      <p>Números de toda a base; não mudam com os filtros.</p>
+    </div>
+    <div class="findings" id="findings"></div>
+    <p class="note">Os dados mostram associações, não causalidade. Vale testar cada recomendação em pequena escala antes de ampliar.</p>
   </main>
 
   <footer>
@@ -410,6 +444,71 @@ function renderKpis() {
   $("clear").hidden = !filtered;
 }
 
+// Compara o recorte com a base. As comparações usam os valores já arredondados,
+// para o texto nunca contradizer os números exibidos.
+const NEAR_AVERAGE = 1;   // até 1 p.p. de diferença conta como "na média"
+const roundTo = (v, digits) => Math.round(v * 10 ** digits) / 10 ** digits;
+
+function renderReading() {
+  const c = aggregate();
+  const set = (status, rate = "", share = "", icon = "", tone = "") => {
+    $("r-status").textContent = status;
+    $("r-rate").textContent = rate;
+    $("r-share").textContent = share;
+    $("r-icon").textContent = icon;
+    $("r-icon").className = tone;
+  };
+  if (!c.n) return set("Nenhum cliente neste recorte", "Remova um dos filtros para ver a comparação.");
+  if (!Object.keys(state).length) {
+    return set("Toda a base: esta é a referência",
+      `A média geral de churn é ${pct(overallRate, 1)}.`,
+      "Use os filtros para comparar um perfil com a média.");
+  }
+
+  const rate = ratio(c.churn, c.n);
+  const diff = roundTo((rate - overallRate) * 100, 1);
+  const gap = diff === 0 ? "igual à" : `${NF[1].format(Math.abs(diff))} p.p. ${diff > 0 ? "acima da" : "abaixo da"}`;
+  const rateText = `Churn de ${pct(rate, 1)}, ${gap} média geral (${pct(overallRate, 1)}).`;
+
+  const baseShare = c.n / data.total[0];
+  const lostShare = c.risk / data.total[3];
+  const digits = Math.min(baseShare, lostShare) < 0.01 ? 2 : 1;
+  const delta = roundTo(lostShare * 100, digits) - roundTo(baseShare * 100, digits);
+  const weight = delta > 0 ? "mais que o seu peso na base" : delta < 0 ? "menos que o seu peso na base" : "o mesmo que o seu peso na base";
+  const shareText = `Responde por ${pct(lostShare, digits)} da receita perdida, com ${pct(baseShare, digits)} dos clientes: ${weight}.`;
+
+  if (c.n < 100) return set("Poucos clientes para avaliar o risco", rateText, shareText);
+  if (Math.abs(diff) <= NEAR_AVERAGE) return set("Risco na média geral", rateText, shareText, "●");
+  if (diff > 0) return set("Risco acima da média geral", rateText, shareText, "▲", "up");
+  return set("Risco abaixo da média geral", rateText, shareText, "▼", "down");
+}
+
+// Chamada uma vez, antes de qualquer filtro: os achados descrevem toda a base.
+function buildFindings() {
+  const rate = (dim, value) => {
+    const c = aggregate(dim)[data.cube.values[dim].indexOf(value)];
+    return pct(ratio(c.churn, c.n), 1);
+  };
+  const [n, churn, mrr, lost] = data.total;
+  const findings = [
+    ["Risco nos primeiros 6 meses", rate("TenureBand", "0-6"),
+      `de churn entre clientes com até 6 meses de casa, contra ${rate("TenureBand", "49-72")} após 48 meses.`,
+      "Reforçar o onboarding e o acompanhamento nos primeiros meses."],
+    ["Contrato mensal", rate("Contract", "Month-to-month"),
+      `de churn no contrato mensal, contra ${rate("Contract", "One year")} no de um ano e ${rate("Contract", "Two year")} no de dois anos.`,
+      "Oferecer incentivos para migrar do plano mensal para o anual."],
+    ["Impacto financeiro", pct(lost / mrr, 1),
+      `da receita mensal foi perdida com ${pct(churn / n, 1)} dos clientes. Quem cancelou pagava em média ${usd(lost / churn, 2)}; quem ficou, ${usd((mrr - lost) / (n - churn), 2)}.`,
+      "Priorizar a retenção pelo valor mensal do cliente."],
+  ];
+  $("findings").append(...findings.map(([title, value, text, action]) =>
+    el("section", { className: "finding panel" },
+      el("h3", { textContent: title }),
+      el("p", { className: "value", textContent: value }),
+      el("p", { textContent: text }),
+      el("p", { className: "action" }, el("strong", { textContent: "Recomendação: " }), action))));
+}
+
 function renderCharts() {
   const all = views.map((v) => {
     const cells = aggregate(v.dim, v.dim);
@@ -456,6 +555,7 @@ function render() {
     select.classList.toggle("active", dim in state);
   }
   renderKpis();
+  renderReading();
   renderCharts();
 }
 
@@ -494,6 +594,7 @@ async function start() {
   if (window.Chart) Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   buildFilters();
   buildCharts();
+  buildFindings();
   render();
 }
 // Espera o Chart.js (defer) antes de iniciar.
