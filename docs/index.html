@@ -146,6 +146,13 @@
     .kpis > div { padding: 14px 12px; }
     .kpis .value { font-size: 1.125rem; }
   }
+  /* Em telas muito estreitas, os valores em dólar não cabem lado a lado em toda fonte. */
+  @media (max-width: 359px) {
+    .kpis { grid-template-columns: minmax(0, 1fr); }
+    .kpis > div:nth-child(n) { border-left: 0; }
+    .kpis > div:nth-child(n + 2) { border-top: 1px solid var(--rule); }
+    .kpis .value { font-size: 1.5rem; }
+  }
 </style>
 </head>
 <body>

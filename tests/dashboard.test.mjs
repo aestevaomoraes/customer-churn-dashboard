@@ -69,7 +69,7 @@ describe("dashboard", { concurrency: 4, timeout: 120000 }, () => {
     }
   });
 
-  for (const width of [320, 375, 768, 1280]) {
+  for (const width of [320, 360, 375, 768, 1280]) {
     for (const dark of [false, true]) {
       check(`layout em ${width} px, tema ${dark ? "escuro" : "claro"}, com e sem filtros`, { width, dark }, async (page) => {
         assert.equal((await theme(page))[0], dark ? "dark" : "light");
